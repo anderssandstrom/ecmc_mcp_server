@@ -42,7 +42,8 @@ async def execute(args):
     params = StdioServerParameters(
         command=sys.executable,
         args=["-m", "ecmc_mcp.server", "--ioc", prefix] +
-             (["--allow-plc-diagnostics"] if args.allow_plc_diagnostics else []),
+             (["--allow-plc-diagnostics"] if args.allow_plc_diagnostics else []) +
+             (["--allow-parameter-diagnostics"] if args.allow_parameter_diagnostics else []),
         env=dict(os.environ))
     failures = []
     async with stdio_client(params) as (read, write):
@@ -116,6 +117,17 @@ async def execute(args):
                 await call("get_domain_status", {"prefix": prefix, "domain": 0})
                 if slaves:
                     await call("get_slave_status", {"prefix": prefix, "slave": slaves[0]})
+            if args.test_all and args.allow_parameter_diagnostics:
+                data=await call("list_parameters",{"prefix":prefix,"page":0})
+                check(isinstance(data,dict) and bool(data.get("parameters")),"Parameter catalogue empty")
+                await call("search_parameters",{"prefix":prefix,"pattern":"*","page":0})
+                if isinstance(data,dict) and data.get("parameters"):
+                    rows=data["parameters"]
+                    linked=[r["index"] for r in rows if r.get("record") and not r["array"]]
+                    await call("read_parameters",{"prefix":prefix,"page":0,
+                               "indices":linked[:4] or [rows[0]["index"]]})
+                    if data.get("next_page") is not None:
+                        await call("list_parameters",{"prefix":prefix,"page":data["next_page"]})
             selected = [args.axis] if args.axis is not None else axes[:1]
             if args.test_all:
                 check(bool(selected), "No axis discovered; axis tests cannot run")
@@ -139,6 +151,7 @@ def main():
         parser.add_argument("--" + flag, action="store_true")
     parser.add_argument("--axis", type=int)
     parser.add_argument("--allow-plc-diagnostics", action="store_true")
+    parser.add_argument("--allow-parameter-diagnostics", action="store_true")
     args = parser.parse_args()
     if not any(v for k, v in vars(args).items() if k not in ("ioc", "axis")) and args.axis is None:
         parser.error("Select at least one check, e.g. --list-tools or --test-all")

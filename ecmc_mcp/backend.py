@@ -46,7 +46,7 @@ def object_id(value):
     return None
 
 class Backend:
-    def __init__(self, prefixes, reader, timeout=.5, max_objects=64, plc_diagnostics=None):
+    def __init__(self, prefixes, reader, timeout=.5, max_objects=64, plc_diagnostics=None, parameter_diagnostics=None):
         self.prefixes = tuple(dict.fromkeys(valid_name(p.rstrip(":")) for p in prefixes))
         if not self.prefixes:
             raise ValueError("Configure at least one IOC prefix")
@@ -54,6 +54,7 @@ class Backend:
             raise ValueError("Invalid read bounds")
         self.reader = reader
         self.plc_diagnostics = plc_diagnostics
+        self.parameter_diagnostics = parameter_diagnostics
         self.timeout = timeout
         self.max_objects = max_objects
         self.lock = threading.Lock()
@@ -169,7 +170,7 @@ class Backend:
         def run(d):
             rows = self._group(base, ("MCU-Cfg-Info", "MCU-Cfg-AX-Cnt",
                 "MCU-Cfg-PLC-Cnt", "MCU-Cfg-EC-Mst", "MCU-Cfg-EC-Dom-Cnt",
-                "MCU-Sampler-State", "MCU-PlcWriteEna-RB"), d)
+                "MCU-Sampler-State", "MCU-PlcWriteEna-RB", "MCU-ParamDiagStat"), d)
             return {"probes": rows, "read_only": True,
                     "note": "Missing probes mean unavailable, not necessarily unsupported"}
         return self._run(run)
@@ -193,6 +194,38 @@ class Backend:
         if self.plc_diagnostics is None:
             raise RuntimeError("PLC diagnostic requests disabled; start with --allow-plc-diagnostics")
         return self._run(lambda d: self.plc_diagnostics(prefix, plc, page, d))
+
+    def parameters(self, prefix, page=0, pattern=None, port=None, data_type=None, indices=None):
+        from .parameter_diagnostics import filter_page
+        self._prefix(prefix)
+        if self.parameter_diagnostics is None:
+            raise RuntimeError("Parameter diagnostics disabled")
+        if type(page) is not int or not 0 <= page < 65536:
+            raise ValueError("Invalid parameter page")
+        if indices is not None and (not isinstance(indices,list) or not 1<=len(indices)<=16
+                or any(type(i) is not int or not page*32<=i<page*32+32 for i in indices)):
+            raise ValueError("Select 1 to 16 indices on the requested page")
+        def run(d):
+            data=self.parameter_diagnostics(prefix,page,d)
+            if pattern is not None:
+                return filter_page(data,pattern,port,data_type)
+            if indices is None:
+                return data
+            rows=[]
+            for i in dict.fromkeys(indices):
+                row=next((r for r in data["parameters"] if r["index"]==i),None)
+                if row is None:
+                    rows.append({"index":i,"status":"not_found","value":None})
+                    continue
+                record=row.get("record")
+                if row["array"] or not record or not NAME.fullmatch(record) or not record.startswith(prefix+":"):
+                    value={"value":None,"status":"no_supported_scalar_record"}
+                else:
+                    value=self._read(record,d)
+                rows.append({**row,**value,"value_source":"linked EPICS record"})
+            return {"page":page,"parameters":rows,"coherent_snapshot":False,
+                    "note":"Record values may be converted or command setpoints, not raw internal values."}
+        return self._run(run)
 
     def objects(self, prefix, kind):
         base = self._prefix(prefix)

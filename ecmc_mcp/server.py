@@ -5,6 +5,7 @@ from mcp.server.fastmcp import FastMCP
 from .backend import Backend, epics_reader
 from .diagnostics import decode_error
 from .plc_diagnostics import request
+from .parameter_diagnostics import request as parameter_request
 
 def create_server(backend):
     mcp = FastMCP("ECMC")
@@ -100,16 +101,35 @@ def create_server(backend):
             """Request a bounded page of up to 32 registered PLC values; no variable writes."""
             return backend.plc_inspect(prefix, plc, page)
 
+    if backend.parameter_diagnostics is not None:
+        @mcp.tool()
+        def list_parameters(prefix: str, page: int = 0) -> dict:
+            """Discover one page of 32 actual ECMC registry parameters."""
+            return backend.parameters(prefix,page)
+
+        @mcp.tool()
+        def search_parameters(prefix: str, pattern: str, page: int = 0,
+                              port: str | None = None, data_type: str | None = None) -> dict:
+            """Search one registry page using a glob; follow next_page for remaining pages."""
+            return backend.parameters(prefix,page,pattern,port,data_type)
+
+        @mcp.tool()
+        def read_parameters(prefix: str, page: int, indices: list[int]) -> dict:
+            """Read up to 16 linked scalar EPICS records from one registry page; not raw RT values."""
+            return backend.parameters(prefix,page,indices=indices)
+
     return mcp
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ioc", action="append", default=[])
     parser.add_argument("--allow-plc-diagnostics", action="store_true", help="Permit fixed PLC diagnostic request PV writes")
+    parser.add_argument("--allow-parameter-diagnostics", action="store_true")
     args = parser.parse_args()
     prefixes = args.ioc or os.environ.get("ECMC_IOCS", "").split(",")
     backend = Backend([p.strip() for p in prefixes if p.strip()], epics_reader,
-                      plc_diagnostics=request if args.allow_plc_diagnostics else None)
+                      plc_diagnostics=request if args.allow_plc_diagnostics else None,
+                      parameter_diagnostics=parameter_request if args.allow_parameter_diagnostics else None)
     create_server(backend).run(transport="stdio")
 
 if __name__ == "__main__":

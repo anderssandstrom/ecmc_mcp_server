@@ -82,3 +82,7 @@ Error and warning IDs are decoded against a bundled snapshot of the ecmc_cfg_too
 `get_plc_status` uses ordinary read-only records. Start with `--allow-plc-diagnostics` to additionally expose `get_plc_source`, `list_plc_variables` and `read_plc_variables`. The latter tools issue only fixed tokenized DiagCmd, DiagStat.PROC and DiagData.PROC requests. They never modify PLC variables, motion or configuration. Requests share the existing backend rate limit and deadline. Other clients may replace a request; tokens detect replacement but cannot guarantee exclusive ownership. Pages are 32 registered variables, not a coherent multi-page snapshot. Older IOCs may lack these records.
 
 Test using `./test.sh --ioc SIMIOC --test-all --allow-plc-diagnostics`.
+
+## Parameter diagnostics (experimental MCP IOC branches)
+
+Use matched `ecmc/MCP` and `ecmccfg/MCP` branches. Start with `--allow-parameter-diagnostics`. `list_parameters` and `search_parameters` operate on one page of 32 actual registered parameters; follow `next_page` even if a search page has no matches. `read_parameters` takes up to 16 indices from a single page and reads only associated scalar EPICS records within the configured IOC prefix. Values are record values, not raw internal values; unlinked or array parameters are reported unsupported. No sampler activation or arbitrary command writes. Test with `./test.sh --ioc SIMIOC --test-all --allow-plc-diagnostics --allow-parameter-diagnostics`.
