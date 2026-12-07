@@ -33,3 +33,28 @@ The IOC prefix list is not an authentication or network security boundary. Use o
 ## Development
 
 Run the mock tests before testing against SIMSLIT. No live hardware tests are implied by the unit tests.
+
+## Python-only test client
+
+No Java, JavaScript, Node.js, browser or additional dependencies are required.
+After installation, the CLI starts and stops the server automatically and uses
+the actual MCP stdio protocol. Tool discovery and configured IOC listing do
+not require a running IOC.
+
+    python -m ecmc_mcp.client --ioc SIMSLIT --list-tools --list-iocs
+
+Start the simulated slit IOC before running live checks:
+
+    python -m ecmc_mcp.client --ioc SIMSLIT --status
+    python -m ecmc_mcp.client --ioc SIMSLIT --list-axes
+    python -m ecmc_mcp.client --ioc SIMSLIT --axis 1
+    python -m ecmc_mcp.client --ioc SIMSLIT --test-all
+
+The installed alias is ecmc-mcp-test. --test-all exercises all eight tools,
+using the first discovered axis unless --axis is specified. Incomplete
+inventories, wholly unavailable signal groups and tool errors produce exit
+code 1. Individual optional PVs may be unavailable without failing the group.
+This is a connectivity smoke test, not a validation of motion or diagnostic
+values. Empty inventories are accepted only if the IOC reports a complete
+list. The client never commands motion and respects the server rate limit.
+EPICS environment variables are inherited by the server subprocess.
