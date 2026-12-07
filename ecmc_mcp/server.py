@@ -1,0 +1,60 @@
+"""Local stdio MCP entry point. No write operations or arbitrary PV access."""
+import argparse
+import os
+from mcp.server.fastmcp import FastMCP
+from .backend import Backend, epics_reader
+
+def create_server(backend):
+    mcp = FastMCP("ECMC")
+    @mcp.tool()
+    def list_iocs() -> list[str]:
+        """List explicitly configured IOC prefixes (not network discovery)."""
+        return list(backend.prefixes)
+
+    @mcp.tool()
+    def get_ioc_status(prefix: str) -> dict:
+        """Read IOC configuration summary and error status."""
+        return backend.ioc_status(prefix)
+
+    @mcp.tool()
+    def get_rt_timing(prefix: str) -> dict:
+        """Read existing thread diagnostics, without starting acquisition."""
+        return backend.timing(prefix)
+
+    @mcp.tool()
+    def list_axes(prefix: str) -> dict:
+        """Follow configured axis IDs, reporting incomplete discovery."""
+        return backend.objects(prefix, "AX")
+
+    @mcp.tool()
+    def list_slaves(prefix: str) -> dict:
+        """List configured EtherCAT slaves and hardware types."""
+        return backend.objects(prefix, "EC")
+
+    @mcp.tool()
+    def list_plcs(prefix: str) -> dict:
+        """List configured PLC IDs and descriptions."""
+        return backend.objects(prefix, "PLC")
+
+    @mcp.tool()
+    def get_axis_status(prefix: str, axis: int) -> dict:
+        """Read native and motor record status; values are not simultaneous."""
+        return backend.axis(prefix, axis)
+
+    @mcp.tool()
+    def get_axis_config(prefix: str, axis: int) -> dict:
+        """Read selected axis configuration fields."""
+        return backend.axis(prefix, axis, config=True)
+
+    return mcp
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ioc", action="append", default=[])
+    args = parser.parse_args()
+    prefixes = args.ioc or os.environ.get("ECMC_IOCS", "").split(",")
+    backend = Backend([p.strip() for p in prefixes if p.strip()], epics_reader)
+    create_server(backend).run(transport="stdio")
+
+if __name__ == "__main__":
+    main()
