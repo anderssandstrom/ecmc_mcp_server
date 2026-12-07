@@ -53,4 +53,15 @@ def test_tools():
         "get_rt_timing", "list_axes", "list_slaves", "list_plcs",
         "get_axis_status", "get_axis_config", "get_error_description",
         "get_master_status", "get_domain_status", "get_slave_status",
-        "diagnose_axis", "get_ioc_capabilities", "get_plc_status"}
+        "diagnose_axis", "get_ioc_capabilities", "get_plc_status", "get_system_overview"}
+
+def test_overview():
+    b,calls=make({"SIMSLIT:MCU-Cfg-AX-Cnt":1,"SIMSLIT:MCU-Cfg-PLC-Cnt":0,
+        "SIMSLIT:MCU-Cfg-EC-Slv-Cnt":0,"SIMSLIT:MCU-Cfg-AX-FrstObjId":2,
+        "SIMSLIT:MCU-Cfg-AX2-NxtObjId":-1,"SIMSLIT:MCU-Cfg-AX2-Nam":"Gap",
+        "SIMSLIT:MCU-Cfg-AX2-Pfx":"SIMSLIT:","SIMSLIT:Gap-EncCnt":1,
+        "SIMSLIT:Gap-Enc01-CfgLnkPosAct":"ec0.s3.position"})
+    data=b.system_overview("SIMSLIT")
+    assert all(data[k]["complete"] for k in ("axes","slaves","plcs"))
+    assert data["axes"]["objects"][0]["encoder_links"][0]["link"]["value"]=="ec0.s3.position"
+    assert not any("ParamDiag" in p or p.endswith(".PROC") for p in calls)

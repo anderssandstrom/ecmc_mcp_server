@@ -11,7 +11,7 @@ from mcp.client.stdio import stdio_client
 EXPECTED = {"list_iocs", "get_ioc_status", "get_rt_timing", "list_axes",
             "list_slaves", "list_plcs", "get_axis_status", "get_axis_config",
             "get_error_description", "get_master_status", "get_domain_status",
-            "get_slave_status", "diagnose_axis", "get_ioc_capabilities", "get_plc_status"}
+            "get_slave_status", "diagnose_axis", "get_ioc_capabilities", "get_plc_status", "get_system_overview"}
 
 def unpack(result):
     if result.isError:
@@ -79,6 +79,9 @@ async def execute(args):
                 # Older SDKs can encode a one-element list as a single text item.
                 check(data == prefix or (isinstance(data, list) and prefix in data),
                       "Configured IOC missing")
+            if args.system_overview or args.test_all:
+                data=await call("get_system_overview",{"prefix":prefix})
+                check(isinstance(data,dict) and available(data.get("ioc")), "Overview unavailable")
             if args.status or args.test_all:
                 data = await call("get_ioc_status", {"prefix": prefix})
                 check(available(data), "No IOC status PVs available")
@@ -147,7 +150,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ioc", required=True)
     for flag in ("list-tools", "list-iocs", "status", "timing", "list-axes",
-                 "list-slaves", "list-plcs", "test-all"):
+                 "list-slaves", "list-plcs", "system-overview", "test-all"):
         parser.add_argument("--" + flag, action="store_true")
     parser.add_argument("--axis", type=int)
     parser.add_argument("--allow-plc-diagnostics", action="store_true")

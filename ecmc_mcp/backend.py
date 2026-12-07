@@ -222,7 +222,7 @@ class Backend:
                     value={"value":None,"status":"no_supported_scalar_record"}
                 else:
                     value=self._read(record,d)
-                rows.append({**row,**value,"value_source":"linked EPICS record"})
+                rows.append({**row,**value,"value_source":"last linked EPICS record"})
             return {"page":page,"parameters":rows,"coherent_snapshot":False,
                     "note":"Record values may be converted or command setpoints, not raw internal values."}
         return self._run(run)
@@ -231,32 +231,77 @@ class Backend:
         base = self._prefix(prefix)
         if kind not in ("AX", "PLC", "EC"):
             raise ValueError("Unknown object type")
+        return self._run(lambda d: self._objects(base,kind,d))
+
+    def _objects(self,base,kind,d):
+        master = None
+        if kind == "EC":
+            master = object_id(self._read(base + "MCU-Cfg-EC-Mst", d)["value"])
+            if master is None or master < 0:
+                return {"objects": [], "complete": False, "reason": "master unavailable"}
+        current = object_id(self._read(base + f"MCU-Cfg-{kind}-FrstObjId", d)["value"])
+        result, seen = [], set()
+        while current is not None and current >= 0 and current not in seen and len(result) < self.max_objects:
+            if time.monotonic() >= d:
+                break
+            seen.add(current)
+            if kind == "AX":
+                stem = base + f"MCU-Cfg-AX{current}-"
+                label = stem + "Nam"
+            elif kind == "PLC":
+                stem = base + f"MCU-Cfg-PLC{current}-"
+                label = base + f"PLC{current:02d}-Desc"
+            else:
+                stem = base + f"m{master}s{current:03d}-"
+                label = stem + "HWType"
+            result.append({"id": current, "name": self._read(label, d)})
+            current = object_id(self._read(stem + "NxtObjId", d)["value"])
+        return {"objects": result, "complete": current == -1,
+                "reason": None if current == -1 else "unavailable, cycle or read limit"}
+    def system_overview(self, prefix):
+        base=self._prefix(prefix)
         def run(d):
-            master = None
-            if kind == "EC":
-                master = object_id(self._read(base + "MCU-Cfg-EC-Mst", d)["value"])
-                if master is None or master < 0:
-                    return {"objects": [], "complete": False, "reason": "master unavailable"}
-            current = object_id(self._read(base + f"MCU-Cfg-{kind}-FrstObjId", d)["value"])
-            result, seen = [], set()
-            while current is not None and current >= 0 and current not in seen and len(result) < self.max_objects:
-                if time.monotonic() >= d:
-                    break
-                seen.add(current)
-                if kind == "AX":
-                    stem = base + f"MCU-Cfg-AX{current}-"
-                    label = stem + "Nam"
-                elif kind == "PLC":
-                    stem = base + f"MCU-Cfg-PLC{current}-"
-                    label = base + f"PLC{current:02d}-Desc"
-                else:
-                    stem = base + f"m{master}s{current:03d}-"
-                    label = stem + "HWType"
-                result.append({"id": current, "name": self._read(label, d)})
-                current = object_id(self._read(stem + "NxtObjId", d)["value"])
-            return {"objects": result, "complete": current == -1,
-                    "reason": None if current == -1 else "unavailable, cycle or read limit"}
+            ioc=self._group(base,IOC_FIELDS,d)
+            ioc["MCU-ErrId"]["decoded"]=decode_error(ioc["MCU-ErrId"]["value"])
+            def count(key):
+                n=object_id(ioc[key]["value"])
+                return n if n is not None and n>=0 else None
+            result={"prefix":prefix,"ioc":ioc,"coherent_snapshot":False}
+            for n,(key,kind,field) in enumerate((
+                    ("axes","AX","MCU-Cfg-AX-Cnt"),
+                    ("slaves","EC","MCU-Cfg-EC-Slv-Cnt"),
+                    ("plcs","PLC","MCU-Cfg-PLC-Cnt"))):
+                expected=count(field)
+                now=time.monotonic()
+                sub=now+max(0,d-now)/(4-n)
+                data={"objects":[],"complete":True,"reason":None} if expected==0 else self._objects(base,kind,sub)
+                if expected is not None and expected!=len(data["objects"]):
+                    data.update(complete=False,reason="configuration count mismatch or incomplete inventory")
+                result[key]=data
+            master=count("MCU-Cfg-EC-Mst")
+            result["ethercat"]={"master":master,"domain_count":count("MCU-Cfg-EC-Dom-Cnt"),
+                "signals":self._group(base+f"m{master}-",MASTER,d) if master is not None else {}}
+            result["capabilities"]=self._group(base,("MCU-Sampler-State","MCU-PlcWriteEna-RB"),d)
+            for obj in result["axes"]["objects"]:
+                if time.monotonic()>=d: break
+                try:
+                    motor=self._motor(base,obj["id"],d)
+                except (RuntimeError,ValueError):
+                    continue
+                obj["motor"]=motor
+                obj["signals"]=self._group(motor,("-Type","-DrvType","-EncCnt","-EncMode-RB",".EGU","-ErrId"),d)
+                obj["drive_link"]=self._read(motor+"-CfgLnkDrvPosSet",d)
+                enc=object_id(obj["signals"]["-EncCnt"]["value"])
+                obj["encoder_links"]=[{"id":i,"link":self._read(motor+f"-Enc{i:02d}-CfgLnkPosAct",d)}
+                    for i in range(1,min(enc or 0,8)+1) if time.monotonic()<d]
+            for obj in result["plcs"]["objects"]:
+                if time.monotonic()>=d: break
+                obj["signals"]=self._group(base+f'PLC{obj["id"]:02d}-',("EnaCmd","ScanTime","Err"),d)
+            result["deadline_reached"]=time.monotonic()>=d
+            result["note"]="Inventory completeness refers to IDs, not optional details. Missing fields are unknown. No diagnostic writes."
+            return result
         return self._run(run)
+
 
 def epics_reader(pv, timeout):
     # stdout is reserved for MCP JSON-RPC. PyEpics can print failures.
@@ -264,7 +309,7 @@ def epics_reader(pv, timeout):
     with contextlib.redirect_stdout(sys.stderr):
         import epics
         text = pv.endswith(("ErrMsg", "MsgTxt", "IlockTxt", "-Desc", "-Nam",
-                            "-Pfx", "-HWType", "-PnlTyp", ".EGU", "Cfg-Info", "Cfg-Mode"))
+                            "-Pfx", "-HWType", "-PnlTyp", ".EGU", "Cfg-Info", "Cfg-Mode", "CfgLnkDrvPosSet", "CfgLnkPosAct"))
         if text:
             return epics.caget(pv, timeout=timeout, connection_timeout=timeout,
                               use_monitor=False, as_string=True, count=4096)

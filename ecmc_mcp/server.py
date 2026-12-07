@@ -15,6 +15,11 @@ def create_server(backend):
         return list(backend.prefixes)
 
     @mcp.tool()
+    def get_system_overview(prefix: str) -> dict:
+        """Discover a production IOC from existing read-only configuration and status records."""
+        return backend.system_overview(prefix)
+
+    @mcp.tool()
     def get_ioc_status(prefix: str) -> dict:
         """Read IOC configuration summary and error status."""
         return backend.ioc_status(prefix)
