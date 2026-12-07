@@ -155,7 +155,7 @@ class Backend:
                 return {"master": master, "signals": {}, "reason": "master unavailable"}
             stem = base + f"m{master}"
             if kind == "domain":
-                stem += f"-Dom{index}"
+                stem += "-Dom" if index == 0 else f"-Dom{index}"
             elif kind == "slave":
                 stem += f"s{index:03d}"
             fields = {"master": MASTER, "domain": DOMAIN, "slave": SLAVE}[kind]

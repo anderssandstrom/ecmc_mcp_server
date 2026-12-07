@@ -37,3 +37,15 @@ def test_timing_units():
     result = Backend(["SIMIOC"], lambda pv, timeout: 1).timing("SIMIOC")
     assert result["MCU-ThdExeAvg"]["unit"] == "ns"
     assert result["MCU-ThdFrqAvg"]["unit"] == "Hz"
+
+
+def test_default_domain_mapping():
+    calls = []
+    def read(pv, timeout):
+        calls.append(pv)
+        return 0 if pv.endswith("Cfg-EC-Mst") else 1
+    result = Backend(["SIMIOC"], read).ethercat("SIMIOC", "domain", 0)
+    assert result["pv_base"] == "SIMIOC:m0-Dom"
+    assert "SIMIOC:m0-Dom-WC" in calls
+    assert "SIMIOC:m0-Dom0-WC" not in calls
+    assert result["signals"]["WC"]["status"] == "ok"
