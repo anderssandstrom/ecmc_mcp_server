@@ -1,9 +1,10 @@
-"""Local stdio MCP entry point. No write operations or arbitrary PV access."""
+"""Local stdio MCP entry point. No arbitrary PV or parser writes."""
 import argparse
 import os
 from mcp.server.fastmcp import FastMCP
 from .backend import Backend, epics_reader
 from .diagnostics import decode_error
+from .plc_diagnostics import request
 
 def create_server(backend):
     mcp = FastMCP("ECMC")
@@ -77,14 +78,38 @@ def create_server(backend):
         """Probe existing IOC records without writes; absence does not prove unsupported."""
         return backend.capabilities(prefix)
 
+    @mcp.tool()
+    def get_plc_status(prefix: str, plc: int) -> dict:
+        """Read PLC status records without writes."""
+        return backend.plc_status(prefix, plc)
+
+    if backend.plc_diagnostics is not None:
+        @mcp.tool()
+        def get_plc_source(prefix: str, plc: int) -> dict:
+            """Request compiled PLC source and registered variable metadata via fixed diagnostic PVs."""
+            return backend.plc_inspect(prefix, plc)
+
+        @mcp.tool()
+        def list_plc_variables(prefix: str, plc: int) -> dict:
+            """Request registered variable metadata; indices correspond to snapshot pages."""
+            data = backend.plc_inspect(prefix, plc)
+            return {"variables": data["variables"]}
+
+        @mcp.tool()
+        def read_plc_variables(prefix: str, plc: int, page: int = 0) -> dict:
+            """Request a bounded page of up to 32 registered PLC values; no variable writes."""
+            return backend.plc_inspect(prefix, plc, page)
+
     return mcp
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ioc", action="append", default=[])
+    parser.add_argument("--allow-plc-diagnostics", action="store_true", help="Permit fixed PLC diagnostic request PV writes")
     args = parser.parse_args()
     prefixes = args.ioc or os.environ.get("ECMC_IOCS", "").split(",")
-    backend = Backend([p.strip() for p in prefixes if p.strip()], epics_reader)
+    backend = Backend([p.strip() for p in prefixes if p.strip()], epics_reader,
+                      plc_diagnostics=request if args.allow_plc_diagnostics else None)
     create_server(backend).run(transport="stdio")
 
 if __name__ == "__main__":

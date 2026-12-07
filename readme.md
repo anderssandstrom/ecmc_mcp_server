@@ -76,3 +76,9 @@ EPICS environment variables are inherited by the server subprocess.
 ## Extended diagnostics
 
 Error and warning IDs are decoded against a bundled snapshot of the ecmc_cfg_tool error catalog; unknown IDs remain unknown. MSTA bits and RT timing units are included. Master, domain and slave diagnostics use existing records. Capability probes do not write or infer support from missing PVs. Extended axis diagnostics preserve raw active-low limits and expose their interpreted state. Optional diagnostics can be unavailable on older IOCs. No PLC diagnostic transactions or sampler writes are included.
+
+## PLC diagnostics (opt-in)
+
+`get_plc_status` uses ordinary read-only records. Start with `--allow-plc-diagnostics` to additionally expose `get_plc_source`, `list_plc_variables` and `read_plc_variables`. The latter tools issue only fixed tokenized DiagCmd, DiagStat.PROC and DiagData.PROC requests. They never modify PLC variables, motion or configuration. Requests share the existing backend rate limit and deadline. Other clients may replace a request; tokens detect replacement but cannot guarantee exclusive ownership. Pages are 32 registered variables, not a coherent multi-page snapshot. Older IOCs may lack these records.
+
+Test using `./test.sh --ioc SIMIOC --test-all --allow-plc-diagnostics`.

@@ -53,4 +53,4 @@ def test_tools():
         "get_rt_timing", "list_axes", "list_slaves", "list_plcs",
         "get_axis_status", "get_axis_config", "get_error_description",
         "get_master_status", "get_domain_status", "get_slave_status",
-        "diagnose_axis", "get_ioc_capabilities"}
+        "diagnose_axis", "get_ioc_capabilities", "get_plc_status"}

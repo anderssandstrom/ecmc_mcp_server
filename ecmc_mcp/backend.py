@@ -46,13 +46,14 @@ def object_id(value):
     return None
 
 class Backend:
-    def __init__(self, prefixes, reader, timeout=.5, max_objects=64):
+    def __init__(self, prefixes, reader, timeout=.5, max_objects=64, plc_diagnostics=None):
         self.prefixes = tuple(dict.fromkeys(valid_name(p.rstrip(":")) for p in prefixes))
         if not self.prefixes:
             raise ValueError("Configure at least one IOC prefix")
         if not 0 < timeout <= 2 or not 1 <= max_objects <= 128:
             raise ValueError("Invalid read bounds")
         self.reader = reader
+        self.plc_diagnostics = plc_diagnostics
         self.timeout = timeout
         self.max_objects = max_objects
         self.lock = threading.Lock()
@@ -172,6 +173,26 @@ class Backend:
             return {"probes": rows, "read_only": True,
                     "note": "Missing probes mean unavailable, not necessarily unsupported"}
         return self._run(run)
+
+    def plc_status(self, prefix, plc):
+        base = self._prefix(prefix)
+        self._plc_index(plc)
+        return self._run(lambda d: self._group(base + f"PLC{plc:02d}-",
+            ("Desc", "EnaCmd", "ScanTime", "Err", "DbgCmd"), d))
+
+    @staticmethod
+    def _plc_index(plc):
+        if type(plc) is not int or not 0 <= plc <= 100000:
+            raise ValueError("Invalid PLC ID")
+
+    def plc_inspect(self, prefix, plc, page=None):
+        self._prefix(prefix)
+        self._plc_index(plc)
+        if page is not None and (type(page) is not int or not 0 <= page < 64):
+            raise ValueError("Invalid PLC page")
+        if self.plc_diagnostics is None:
+            raise RuntimeError("PLC diagnostic requests disabled; start with --allow-plc-diagnostics")
+        return self._run(lambda d: self.plc_diagnostics(prefix, plc, page, d))
 
     def objects(self, prefix, kind):
         base = self._prefix(prefix)

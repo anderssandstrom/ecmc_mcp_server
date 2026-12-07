@@ -11,7 +11,7 @@ from mcp.client.stdio import stdio_client
 EXPECTED = {"list_iocs", "get_ioc_status", "get_rt_timing", "list_axes",
             "list_slaves", "list_plcs", "get_axis_status", "get_axis_config",
             "get_error_description", "get_master_status", "get_domain_status",
-            "get_slave_status", "diagnose_axis", "get_ioc_capabilities"}
+            "get_slave_status", "diagnose_axis", "get_ioc_capabilities", "get_plc_status"}
 
 def unpack(result):
     if result.isError:
@@ -41,7 +41,8 @@ async def execute(args):
     prefix = args.ioc.rstrip(":")
     params = StdioServerParameters(
         command=sys.executable,
-        args=["-m", "ecmc_mcp.server", "--ioc", prefix],
+        args=["-m", "ecmc_mcp.server", "--ioc", prefix] +
+             (["--allow-plc-diagnostics"] if args.allow_plc_diagnostics else []),
         env=dict(os.environ))
     failures = []
     async with stdio_client(params) as (read, write):
@@ -85,6 +86,7 @@ async def execute(args):
                 check(available(data), "No RT timing PVs available")
             axes = []
             slaves = []
+            plcs = []
             for flag, name in ((args.list_axes, "list_axes"),
                                (args.list_slaves, "list_slaves"),
                                (args.list_plcs, "list_plcs")):
@@ -96,6 +98,17 @@ async def execute(args):
                         axes = [obj["id"] for obj in data.get("objects", [])]
                     if name == "list_slaves" and isinstance(data, dict):
                         slaves = [obj["id"] for obj in data.get("objects", [])]
+                    if name == "list_plcs" and isinstance(data, dict):
+                        plcs = [obj["id"] for obj in data.get("objects", [])]
+            if args.test_all and plcs:
+                plc = plcs[0]
+                data = await call("get_plc_status", {"prefix": prefix, "plc": plc})
+                check(available(data), "No PLC status PVs available")
+                if args.allow_plc_diagnostics:
+                    meta = await call("get_plc_source", {"prefix": prefix, "plc": plc})
+                    await call("list_plc_variables", {"prefix": prefix, "plc": plc})
+                    if isinstance(meta, dict) and meta.get("variables"):
+                        await call("read_plc_variables", {"prefix": prefix, "plc": plc, "page": 0})
             if args.test_all:
                 await call("get_ioc_capabilities", {"prefix": prefix})
                 await call("get_error_description", {"error_id": 82688})
@@ -125,6 +138,7 @@ def main():
                  "list-slaves", "list-plcs", "test-all"):
         parser.add_argument("--" + flag, action="store_true")
     parser.add_argument("--axis", type=int)
+    parser.add_argument("--allow-plc-diagnostics", action="store_true")
     args = parser.parse_args()
     if not any(v for k, v in vars(args).items() if k not in ("ioc", "axis")) and args.axis is None:
         parser.error("Select at least one check, e.g. --list-tools or --test-all")
