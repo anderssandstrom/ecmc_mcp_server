@@ -2,12 +2,19 @@
 
 Initial read-only MCP diagnostics server for ECMC / ECMCCFG. Runs outside the IOC and uses existing Channel Access PVs. No ECMC real-time changes, caput calls, command parser, motion commands or arbitrary PV access.
 
-## Install
+## Local setup
 
-    python -m venv .venv
-    source .venv/bin/activate
-    pip install -e '.[test]'
-    pytest
+From this repository, run:
+
+    ./setup.sh
+    ./test.sh
+
+Setup creates a repository-local .venv and installs dependencies only there.
+No package installation, shell activation, global entry points, Java or
+JavaScript are needed. Set PYTHON=/path/to/python3 before setup to choose
+the interpreter (Python 3.10 or newer). Delete .venv to remove dependencies.
+The scripts locate the repository relative to their own path.
+Running ./test.sh without arguments runs pytest.
 
 ## Run with a local MCP client
 
@@ -16,8 +23,8 @@ Configure EPICS_CA_ADDR_LIST and EPICS_CA_AUTO_ADDR_LIST as appropriate for your
     {
       "mcpServers": {
         "ecmc": {
-          "command": "/absolute/path/ecmc_mcp_server/.venv/bin/ecmc-mcp",
-          "args": ["--ioc", "SIMSLIT"]
+          "command": "/absolute/path/ecmc_mcp_server/start.sh",
+          "args": ["--ioc", "SIMIOC"]
         }
       }
     }
@@ -32,7 +39,7 @@ The IOC prefix list is not an authentication or network security boundary. Use o
 
 ## Development
 
-Run the mock tests before testing against SIMSLIT. No live hardware tests are implied by the unit tests.
+Run the mock tests before testing against SIMIOC. No live hardware tests are implied by the unit tests.
 
 ## Python-only test client
 
@@ -41,16 +48,23 @@ After installation, the CLI starts and stops the server automatically and uses
 the actual MCP stdio protocol. Tool discovery and configured IOC listing do
 not require a running IOC.
 
-    python -m ecmc_mcp.client --ioc SIMSLIT --list-tools --list-iocs
+    ./test.sh --ioc SIMIOC --list-tools --list-iocs
 
-Start the simulated slit IOC before running live checks:
+Start the simulated IOC before running live checks. For the local Podman
+simulation with forwarded CA ports:
 
-    python -m ecmc_mcp.client --ioc SIMSLIT --status
-    python -m ecmc_mcp.client --ioc SIMSLIT --list-axes
-    python -m ecmc_mcp.client --ioc SIMSLIT --axis 1
-    python -m ecmc_mcp.client --ioc SIMSLIT --test-all
+    export EPICS_CA_AUTO_ADDR_LIST=NO
+    export EPICS_CA_ADDR_LIST=127.0.0.1
+    caget SIMIOC:MCU-Cfg-Rate
 
-The installed alias is ecmc-mcp-test. --test-all exercises all eight tools,
+Use the actual IOC prefix and network settings for other environments.
+
+    ./test.sh --ioc SIMIOC --status
+    ./test.sh --ioc SIMIOC --list-axes
+    ./test.sh --ioc SIMIOC --axis 1
+    ./test.sh --ioc SIMIOC --test-all
+
+--test-all exercises all eight tools,
 using the first discovered axis unless --axis is specified. Incomplete
 inventories, wholly unavailable signal groups and tool errors produce exit
 code 1. Individual optional PVs may be unavailable without failing the group.

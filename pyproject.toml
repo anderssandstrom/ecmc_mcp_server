@@ -11,9 +11,5 @@ dependencies = ["mcp>=1.12,<2", "pyepics>=3.5,<4"]
 [project.optional-dependencies]
 test = ["pytest>=8"]
 
-[project.scripts]
-ecmc-mcp = "ecmc_mcp.server:main"
-ecmc-mcp-test = "ecmc_mcp.client:main"
-
 [tool.setuptools.packages.find]
 include = ["ecmc_mcp*"]
