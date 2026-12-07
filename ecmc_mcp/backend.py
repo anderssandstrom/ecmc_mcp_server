@@ -1,12 +1,15 @@
 """Bounded, explicitly configured, read-only Channel Access diagnostics."""
 import math
+import contextlib
+import sys
+from .diagnostics import decode_error, decode_msta, MASTER, DOMAIN, SLAVE
 import re
 import threading
 import time
 
 IOC_FIELDS = ("MCU-Cfg-Info", "MCU-Cfg-Mode", "MCU-Cfg-Rate",
               "MCU-Cfg-EC-Mst", "MCU-Cfg-AX-Cnt", "MCU-Cfg-PLC-Cnt",
-              "MCU-Cfg-EC-Slv-Cnt", "MCU-ErrId", "MCU-ErrMsg")
+              "MCU-Cfg-EC-Slv-Cnt", "MCU-Cfg-EC-Dom-Cnt", "MCU-ErrId", "MCU-ErrMsg")
 TIMING_FIELDS = tuple("MCU-Thd" + s for s in (
     "PrdMin", "PrdMax", "LatMin", "LatMax", "ExeMin", "ExeMax",
     "ExeAvg", "SndMin", "SndMax", "FrqAvg", "RTPrioOK", "MemLocked"))
@@ -87,11 +90,23 @@ class Backend:
 
     def ioc_status(self, prefix):
         base = self._prefix(prefix)
-        return self._run(lambda d: self._group(base, IOC_FIELDS, d))
+        def run(d):
+            rows = self._group(base, IOC_FIELDS, d)
+            rows["MCU-ErrId"]["decoded"] = decode_error(rows["MCU-ErrId"]["value"])
+            return rows
+        return self._run(run)
 
     def timing(self, prefix):
         base = self._prefix(prefix)
-        return self._run(lambda d: self._group(base, TIMING_FIELDS, d))
+        def run(d):
+            rows = self._group(base, TIMING_FIELDS, d)
+            for key, row in rows.items():
+                if key.endswith("FrqAvg"):
+                    row["unit"] = "Hz"
+                elif not key.endswith(("RTPrioOK", "MemLocked")):
+                    row["unit"] = "ns"
+            return rows
+        return self._run(run)
 
     def _motor(self, base, axis, deadline):
         if not isinstance(axis, int) or not 0 <= axis <= 100000:
@@ -104,13 +119,58 @@ class Backend:
         p, n = valid_name(p), valid_name(n)
         return valid_name(n if n.startswith(p) or ":" in n else p.rstrip(":") + ":" + n)
 
-    def axis(self, prefix, axis, config=False):
+    def axis(self, prefix, axis, config=False, extended=False):
         base = self._prefix(prefix)
         def run(d):
             motor = self._motor(base, axis, d)
-            return {"motor": motor, "coherent_snapshot": False,
-                    "signals": self._group(motor, CONFIG_FIELDS if config else
-                                           NATIVE_FIELDS + MOTOR_FIELDS, d)}
+            fields = CONFIG_FIELDS if config else NATIVE_FIELDS + MOTOR_FIELDS
+            if extended:
+                fields = tuple(dict.fromkeys(NATIVE_FIELDS + MOTOR_FIELDS + CONFIG_FIELDS +
+                    ("-EnaCmd-RB", "-InRT", "-LimFwd", "-LimBwd", "-HomeSwitch",
+                     "-SftLimFwdEna-RB", "-SftLimBwdEna-RB", "-SftLimFwdIlock",
+                     "-SftLimBwdIlock", "-EncCnt", "-SetEncIdCmd-RB",
+                     "-EncMode-RB", "-DrvMode", "-TgtPosCmd.EGU", ".EGU")))
+            rows = self._group(motor, fields, d)
+            if ".MSTA" in rows:
+                rows[".MSTA"]["decoded"] = decode_msta(rows[".MSTA"]["value"])
+            for key in ("-ErrId", "-WrnId"):
+                if key in rows:
+                    rows[key]["decoded"] = decode_error(rows[key]["value"])
+            for key in ("-LimFwd", "-LimBwd"):
+                if key in rows:
+                    raw = rows[key]["value"]
+                    rows[key]["active"] = not bool(raw) if raw in (0, 1) else None
+            return {"motor": motor, "coherent_snapshot": False, "signals": rows}
+        return self._run(run)
+
+    def ethercat(self, prefix, kind, index=0):
+        base = self._prefix(prefix)
+        if kind not in ("master", "domain", "slave"):
+            raise ValueError("Invalid EtherCAT diagnostic type")
+        if type(index) is not int or not 0 <= index <= 100000:
+            raise ValueError("Invalid EtherCAT ID")
+        def run(d):
+            master = object_id(self._read(base + "MCU-Cfg-EC-Mst", d)["value"])
+            if master is None or master < 0:
+                return {"master": master, "signals": {}, "reason": "master unavailable"}
+            stem = base + f"m{master}"
+            if kind == "domain":
+                stem += f"-Dom{index}"
+            elif kind == "slave":
+                stem += f"s{index:03d}"
+            fields = {"master": MASTER, "domain": DOMAIN, "slave": SLAVE}[kind]
+            return {"master": master, "pv_base": stem, "coherent_snapshot": False,
+                    "signals": self._group(stem + "-", fields, d)}
+        return self._run(run)
+
+    def capabilities(self, prefix):
+        base = self._prefix(prefix)
+        def run(d):
+            rows = self._group(base, ("MCU-Cfg-Info", "MCU-Cfg-AX-Cnt",
+                "MCU-Cfg-PLC-Cnt", "MCU-Cfg-EC-Mst", "MCU-Cfg-EC-Dom-Cnt",
+                "MCU-Sampler-State", "MCU-PlcWriteEna-RB"), d)
+            return {"probes": rows, "read_only": True,
+                    "note": "Missing probes mean unavailable, not necessarily unsupported"}
         return self._run(run)
 
     def objects(self, prefix, kind):
@@ -145,6 +205,14 @@ class Backend:
         return self._run(run)
 
 def epics_reader(pv, timeout):
-    import epics
-    return epics.caget(pv, timeout=timeout, connection_timeout=timeout,
-                       use_monitor=False, count=1)
+    # stdout is reserved for MCP JSON-RPC. PyEpics can print failures.
+    # The backend serializes reads; redirect only the synchronous CA call.
+    with contextlib.redirect_stdout(sys.stderr):
+        import epics
+        text = pv.endswith(("ErrMsg", "MsgTxt", "IlockTxt", "-Desc", "-Nam",
+                            "-Pfx", "-HWType", "-PnlTyp", ".EGU", "Cfg-Info", "Cfg-Mode"))
+        if text:
+            return epics.caget(pv, timeout=timeout, connection_timeout=timeout,
+                              use_monitor=False, as_string=True, count=4096)
+        return epics.caget(pv, timeout=timeout, connection_timeout=timeout,
+                           use_monitor=False, count=1)

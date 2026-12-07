@@ -9,7 +9,9 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 EXPECTED = {"list_iocs", "get_ioc_status", "get_rt_timing", "list_axes",
-            "list_slaves", "list_plcs", "get_axis_status", "get_axis_config"}
+            "list_slaves", "list_plcs", "get_axis_status", "get_axis_config",
+            "get_error_description", "get_master_status", "get_domain_status",
+            "get_slave_status", "diagnose_axis", "get_ioc_capabilities"}
 
 def unpack(result):
     if result.isError:
@@ -82,6 +84,7 @@ async def execute(args):
                 data = await call("get_rt_timing", {"prefix": prefix})
                 check(available(data), "No RT timing PVs available")
             axes = []
+            slaves = []
             for flag, name in ((args.list_axes, "list_axes"),
                                (args.list_slaves, "list_slaves"),
                                (args.list_plcs, "list_plcs")):
@@ -91,11 +94,20 @@ async def execute(args):
                           name + ": inventory incomplete")
                     if name == "list_axes" and isinstance(data, dict):
                         axes = [obj["id"] for obj in data.get("objects", [])]
+                    if name == "list_slaves" and isinstance(data, dict):
+                        slaves = [obj["id"] for obj in data.get("objects", [])]
+            if args.test_all:
+                await call("get_ioc_capabilities", {"prefix": prefix})
+                await call("get_error_description", {"error_id": 82688})
+                await call("get_master_status", {"prefix": prefix})
+                await call("get_domain_status", {"prefix": prefix, "domain": 0})
+                if slaves:
+                    await call("get_slave_status", {"prefix": prefix, "slave": slaves[0]})
             selected = [args.axis] if args.axis is not None else axes[:1]
             if args.test_all:
                 check(bool(selected), "No axis discovered; axis tests cannot run")
             for axis in selected:
-                for name in ("get_axis_status", "get_axis_config"):
+                for name in ("get_axis_status", "get_axis_config", "diagnose_axis") if args.test_all else ("get_axis_status", "get_axis_config"):
                     data = await call(name, {"prefix": prefix, "axis": axis})
                     check(isinstance(data, dict) and available(data.get("signals")),
                           name + ": no axis signals available")

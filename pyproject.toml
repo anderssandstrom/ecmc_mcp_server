@@ -13,3 +13,6 @@ test = ["pytest>=8"]
 
 [tool.setuptools.packages.find]
 include = ["ecmc_mcp*"]
+
+[tool.setuptools.package-data]
+ecmc_mcp = ["error_codes.json"]

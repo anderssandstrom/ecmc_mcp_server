@@ -3,6 +3,7 @@ import argparse
 import os
 from mcp.server.fastmcp import FastMCP
 from .backend import Backend, epics_reader
+from .diagnostics import decode_error
 
 def create_server(backend):
     mcp = FastMCP("ECMC")
@@ -45,6 +46,36 @@ def create_server(backend):
     def get_axis_config(prefix: str, axis: int) -> dict:
         """Read selected axis configuration fields."""
         return backend.axis(prefix, axis, config=True)
+
+    @mcp.tool()
+    def get_error_description(error_id: int) -> dict:
+        """Decode ECMC error or warning ID using a local catalog; unknown IDs remain unknown."""
+        return decode_error(error_id)
+
+    @mcp.tool()
+    def get_master_status(prefix: str) -> dict:
+        """Read the configured EtherCAT master's communication status."""
+        return backend.ethercat(prefix, "master")
+
+    @mcp.tool()
+    def get_domain_status(prefix: str, domain: int) -> dict:
+        """Read one EtherCAT domain's working counter and failure status."""
+        return backend.ethercat(prefix, "domain", domain)
+
+    @mcp.tool()
+    def get_slave_status(prefix: str, slave: int) -> dict:
+        """Read one configured master's slave identity and AL state."""
+        return backend.ethercat(prefix, "slave", slave)
+
+    @mcp.tool()
+    def diagnose_axis(prefix: str, axis: int) -> dict:
+        """Read extended native and motor diagnostics, including interlocks and status bits."""
+        return backend.axis(prefix, axis, extended=True)
+
+    @mcp.tool()
+    def get_ioc_capabilities(prefix: str) -> dict:
+        """Probe existing IOC records without writes; absence does not prove unsupported."""
+        return backend.capabilities(prefix)
 
     return mcp
 

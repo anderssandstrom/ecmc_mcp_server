@@ -33,9 +33,9 @@ Repeat --ioc to allow more prefixes, or set ECMC_IOCS to a comma-separated list.
 
 ## Scope and limitations
 
-Eight tools provide configured IOC listing, IOC status, timing, axis/slave/PLC inventory and selected axis status/configuration. PV naming follows the Qt-independent mappings in ecmc_cfg_tool; no Qt dependency. Inventory is bounded, and partial reads are explicitly marked. Missing PVs are unavailable, never zero. Independent reads are not coherent snapshots. Requests are serialized, rate limited and subject to a soft deadline; CA connection and read timeouts can extend that deadline slightly.
+Fourteen tools provide configured IOC listing, IOC status, timing, axis/slave/PLC inventory and selected axis status/configuration. PV naming follows the Qt-independent mappings in ecmc_cfg_tool; no Qt dependency. Inventory is bounded, and partial reads are explicitly marked. Missing PVs are unavailable, never zero. Independent reads are not coherent snapshots. Requests are serialized, rate limited and subject to a soft deadline; CA connection and read timeouts can extend that deadline slightly.
 
-The IOC prefix list is not an authentication or network security boundary. Use only approved CA networks and server-side EPICS read-only access rules. Axis motor names are resolved from trusted IOC metadata. Do not connect to untrusted IOCs or export operational data to a cloud AI without authorization. This release supports local stdio only; authenticated remote HTTP, error catalogs, parameter reports, PLC diagnostic transactions and sampler ownership are future work. Sampler and PLC snapshot operations need explicitly scoped diagnostic writes, so they are deliberately excluded from this strictly read-only release.
+The IOC prefix list is not an authentication or network security boundary. Use only approved CA networks and server-side EPICS read-only access rules. Axis motor names are resolved from trusted IOC metadata. Do not connect to untrusted IOCs or export operational data to a cloud AI without authorization. This release supports local stdio only; authenticated remote HTTP, parameter reports, PLC diagnostic transactions and sampler ownership are future work. Sampler and PLC snapshot operations need explicitly scoped diagnostic writes, so they are deliberately excluded from this strictly read-only release.
 
 ## Development
 
@@ -64,7 +64,7 @@ Use the actual IOC prefix and network settings for other environments.
     ./test.sh --ioc SIMIOC --axis 1
     ./test.sh --ioc SIMIOC --test-all
 
---test-all exercises all eight tools,
+--test-all exercises the diagnostic tools,
 using the first discovered axis unless --axis is specified. Incomplete
 inventories, wholly unavailable signal groups and tool errors produce exit
 code 1. Individual optional PVs may be unavailable without failing the group.
@@ -72,3 +72,7 @@ This is a connectivity smoke test, not a validation of motion or diagnostic
 values. Empty inventories are accepted only if the IOC reports a complete
 list. The client never commands motion and respects the server rate limit.
 EPICS environment variables are inherited by the server subprocess.
+
+## Extended diagnostics
+
+Error and warning IDs are decoded against a bundled snapshot of the ecmc_cfg_tool error catalog; unknown IDs remain unknown. MSTA bits and RT timing units are included. Master, domain and slave diagnostics use existing records. Capability probes do not write or infer support from missing PVs. Extended axis diagnostics preserve raw active-low limits and expose their interpreted state. Optional diagnostics can be unavailable on older IOCs. No PLC diagnostic transactions or sampler writes are included.
