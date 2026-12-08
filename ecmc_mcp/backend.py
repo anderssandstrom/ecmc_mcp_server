@@ -46,7 +46,7 @@ def object_id(value):
     return None
 
 class Backend:
-    def __init__(self, prefixes, reader, timeout=.5, max_objects=64, plc_diagnostics=None, parameter_diagnostics=None):
+    def __init__(self, prefixes, reader, timeout=.5, max_objects=64, plc_diagnostics=None, parameter_diagnostics=None, access_policies=None):
         self.prefixes = tuple(dict.fromkeys(valid_name(p.rstrip(":")) for p in prefixes))
         if not self.prefixes:
             raise ValueError("Configure at least one IOC prefix")
@@ -55,6 +55,22 @@ class Backend:
         self.reader = reader
         self.plc_diagnostics = plc_diagnostics
         self.parameter_diagnostics = parameter_diagnostics
+        # Legacy explicit diagnostic callbacks grant access only when no policy map
+        # is supplied. Explicit maps are authoritative and default missing IOCs to read-only.
+        from types import MappingProxyType
+        allowed = frozenset(k for k, callback in (
+            ("plc", plc_diagnostics), ("parameter", parameter_diagnostics)) if callback is not None)
+        if access_policies is None:
+            access_policies = {p: allowed for p in self.prefixes}
+        if set(access_policies) - set(self.prefixes):
+            raise ValueError("Access policy for unconfigured IOC")
+        policies = {}
+        for p in self.prefixes:
+            grants = frozenset(access_policies.get(p, ()))
+            if not grants <= allowed:
+                raise ValueError("Unsupported diagnostic permission")
+            policies[p] = grants
+        self.access_policies = MappingProxyType(policies)
         self.timeout = timeout
         self.max_objects = max_objects
         self.lock = threading.Lock()
@@ -64,6 +80,24 @@ class Backend:
         if prefix not in self.prefixes:
             raise ValueError("IOC is not configured")
         return prefix + ":"
+
+    def access(self, prefix):
+        self._prefix(prefix)
+        grants = self.access_policies[prefix]
+        return {"mode": "diagnostics" if grants else "readonly",
+                "plc_diagnostics": "plc" in grants,
+                "parameter_diagnostics": "parameter" in grants,
+                "arbitrary_writes": False, "motion_commands": False,
+                "sampler_writes": False,
+                "note": "Local permission ceiling, not confirmation of IOC CA access."}
+
+    def any_allowed(self, feature):
+        return any(feature in grants for grants in self.access_policies.values())
+
+    def _require(self, prefix, feature):
+        self._prefix(prefix)
+        if feature not in self.access_policies[prefix]:
+            raise RuntimeError(f"{feature} diagnostic requests disabled by access policy for {prefix}")
 
     def _read(self, pv, deadline):
         remaining = deadline - time.monotonic()
@@ -171,7 +205,8 @@ class Backend:
             rows = self._group(base, ("MCU-Cfg-Info", "MCU-Cfg-AX-Cnt",
                 "MCU-Cfg-PLC-Cnt", "MCU-Cfg-EC-Mst", "MCU-Cfg-EC-Dom-Cnt",
                 "MCU-Sampler-State", "MCU-PlcWriteEna-RB", "MCU-ParamDiagStat"), d)
-            return {"probes": rows, "read_only": True,
+            return {"probes": rows, "read_only": not bool(self.access_policies[prefix]),
+                    "access": self.access(prefix),
                     "note": "Missing probes mean unavailable, not necessarily unsupported"}
         return self._run(run)
 
@@ -191,15 +226,13 @@ class Backend:
         self._plc_index(plc)
         if page is not None and (type(page) is not int or not 0 <= page < 64):
             raise ValueError("Invalid PLC page")
-        if self.plc_diagnostics is None:
-            raise RuntimeError("PLC diagnostic requests disabled; start with --allow-plc-diagnostics")
+        self._require(prefix, "plc")
         return self._run(lambda d: self.plc_diagnostics(prefix, plc, page, d))
 
     def parameters(self, prefix, page=0, pattern=None, port=None, data_type=None, indices=None):
         from .parameter_diagnostics import filter_page
         self._prefix(prefix)
-        if self.parameter_diagnostics is None:
-            raise RuntimeError("Parameter diagnostics disabled")
+        self._require(prefix, "parameter")
         if type(page) is not int or not 0 <= page < 65536:
             raise ValueError("Invalid parameter page")
         if indices is not None and (not isinstance(indices,list) or not 1<=len(indices)<=16
@@ -266,7 +299,7 @@ class Backend:
             def count(key):
                 n=object_id(ioc[key]["value"])
                 return n if n is not None and n>=0 else None
-            result={"prefix":prefix,"ioc":ioc,"coherent_snapshot":False}
+            result={"prefix":prefix,"ioc":ioc,"coherent_snapshot":False,"access":self.access(prefix)}
             for n,(key,kind,field) in enumerate((
                     ("axes","AX","MCU-Cfg-AX-Cnt"),
                     ("slaves","EC","MCU-Cfg-EC-Slv-Cnt"),

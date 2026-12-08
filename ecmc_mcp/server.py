@@ -89,7 +89,7 @@ def create_server(backend):
         """Read PLC status records without writes."""
         return backend.plc_status(prefix, plc)
 
-    if backend.plc_diagnostics is not None:
+    if backend.any_allowed("plc"):
         @mcp.tool()
         def get_plc_source(prefix: str, plc: int) -> dict:
             """Request compiled PLC source and registered variable metadata via fixed diagnostic PVs."""
@@ -106,7 +106,7 @@ def create_server(backend):
             """Request a bounded page of up to 32 registered PLC values; no variable writes."""
             return backend.plc_inspect(prefix, plc, page)
 
-    if backend.parameter_diagnostics is not None:
+    if backend.any_allowed("parameter"):
         @mcp.tool()
         def list_parameters(prefix: str, page: int = 0) -> dict:
             """Discover one page of 32 actual ECMC registry parameters."""
@@ -130,11 +130,18 @@ def main():
     parser.add_argument("--ioc", action="append", default=[])
     parser.add_argument("--allow-plc-diagnostics", action="store_true", help="Permit fixed PLC diagnostic request PV writes")
     parser.add_argument("--allow-parameter-diagnostics", action="store_true")
+    parser.add_argument("--config", help="JSON file with per-IOC access policies (authoritative)")
     args = parser.parse_args()
-    prefixes = args.ioc or os.environ.get("ECMC_IOCS", "").split(",")
-    backend = Backend([p.strip() for p in prefixes if p.strip()], epics_reader,
-                      plc_diagnostics=request if args.allow_plc_diagnostics else None,
-                      parameter_diagnostics=parameter_request if args.allow_parameter_diagnostics else None)
+    from .access_config import resolve
+    try:
+        prefixes, policies = resolve(args.config, args.ioc, os.environ.get("ECMC_IOCS", ""),
+                                     args.allow_plc_diagnostics, args.allow_parameter_diagnostics)
+        backend = Backend(prefixes, epics_reader,
+                          plc_diagnostics=request if any("plc" in v for v in policies.values()) else None,
+                          parameter_diagnostics=parameter_request if any("parameter" in v for v in policies.values()) else None,
+                          access_policies=policies)
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))
     create_server(backend).run(transport="stdio")
 
 if __name__ == "__main__":

@@ -1,0 +1,15 @@
+{
+  "iocs": [
+    {
+      "prefix": "SIMIOC",
+      "access": "diagnostics"
+    },
+    {
+      "prefix": "PRODUCTION_IOC_1",
+      "access": "readonly"
+    },
+    {
+      "prefix": "PRODUCTION_IOC_2"
+    }
+  ]
+}

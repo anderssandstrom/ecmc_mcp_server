@@ -1,6 +1,6 @@
 # ECMC MCP server
 
-Initial read-only MCP diagnostics server for ECMC / ECMCCFG. Runs outside the IOC and uses existing Channel Access PVs. No ECMC real-time changes, caput calls, command parser, motion commands or arbitrary PV access.
+Initial read-only MCP diagnostics server for ECMC / ECMCCFG. Runs outside the IOC and uses existing Channel Access PVs. No ECMC real-time changes, motion commands, arbitrary PV writes or command parser access. Fixed diagnostic transactions are opt-in.
 
 ## Local setup
 
@@ -86,3 +86,7 @@ Test using `./test.sh --ioc SIMIOC --test-all --allow-plc-diagnostics`.
 ## Parameter diagnostics (experimental MCP IOC branches)
 
 Use matched `ecmc/MCP` and `ecmccfg/MCP` branches. Start with `--allow-parameter-diagnostics`. `list_parameters` and `search_parameters` operate on one page of 32 actual registered parameters; follow `next_page` even if a search page has no matches. `read_parameters` takes up to 16 indices from a single page and reads only associated scalar EPICS records within the configured IOC prefix. Values are record values, not raw internal values; unlinked or array parameters are reported unsupported. No sampler activation or arbitrary command writes. Test with `./test.sh --ioc SIMIOC --test-all --allow-plc-diagnostics --allow-parameter-diagnostics`.
+
+## Mixed read-only and diagnostic IOCs
+
+Use `./start.sh --config iocs.json` with a JSON file based on `iocs.example.json`. JSON avoids additional Python dependencies. Missing access defaults to readonly. Diagnostic mode enables fixed PLC diagnostic requests only; experimental parameter requests additionally require `"parameter_diagnostics": true`. The configuration file is authoritative and cannot be combined with global diagnostic flags or --ioc. ECMC_IOCS is ignored when a configuration file is supplied. Legacy CLI options retain their explicit global behavior. Overview and capability tools report the per-IOC permission ceiling; this is not a claim about actual CA write access. No test writes are used to discover permission. Diagnostic tools are listed only if at least one IOC permits them, and the backend rejects requests to other IOCs before any CA operation. CA access rules remain the actual security boundary. Sampler writes and motion commands are not enabled.
